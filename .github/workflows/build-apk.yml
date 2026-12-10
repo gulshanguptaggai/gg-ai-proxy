@@ -9,18 +9,23 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
         with:
           flutter-version: "3.24.5"
           channel: "stable"
-      - name: Create Flutter project and app files
-        run: |
-          flutter create --org com.saharsacrazy.ggai --project-name gg_ai /tmp/flutter_build_app
 
-          cat <<'EOF' > /tmp/flutter_build_app/pubspec.yaml
+      - name: Create project
+        run: flutter create --org com.saharsacrazy.ggai --project-name gg_ai /tmp/gg_app
+
+      - name: Write pubspec.yaml
+        run: |
+          cat <<'EOF' > /tmp/gg_app/pubspec.yaml
           name: gg_ai
-          description: G.G. AI emotional and sentiment-aware assistant app.
+          description: G.G. AI assistant app
           publish_to: "none"
           version: 1.0.0+1
 
@@ -32,418 +37,185 @@ jobs:
               sdk: flutter
             http: ^1.2.2
 
-          dev_dependencies:
-            flutter_test:
-              sdk: flutter
-            flutter_lints: ^4.0.0
-
           flutter:
             uses-material-design: true
           EOF
 
-          cat <<'EOF' > /tmp/flutter_build_app/lib/main.dart
+      - name: Write main.dart
+        run: |
+          cat <<'EOF' > /tmp/gg_app/lib/main.dart
           import 'dart:convert';
           import 'package:flutter/material.dart';
           import 'package:http/http.dart' as http;
 
-          const String kDefaultAssistantName = 'G.G. AI';
+          const String kDefaultName = 'G.G. AI';
           const String kOwnerCredit = 'Gulshan Gupta by Saharsa Crazy';
-          const String kProxyChatUrl = 'https://gg-ai-proxy.onrender.com/chat';
+          const String kProxyUrl = 'https://gg-ai-proxy.onrender.com/chat';
 
-          String buildGreeting(String activeName) {
-            return 'हाँ बेबी, मैं $activeName हूँ। बताओ ना मैं आपके लिए क्या कर सकती हूँ?';
-          }
+          void main() => runApp(const GGApp());
 
-          void main() {
-            runApp(const GGAIApp());
-          }
-
-          class GGAIApp extends StatelessWidget {
-            const GGAIApp({super.key});
+          class GGApp extends StatelessWidget {
+            const GGApp({super.key});
 
             @override
             Widget build(BuildContext context) {
               return MaterialApp(
-                title: kDefaultAssistantName,
+                title: kDefaultName,
                 debugShowCheckedModeBanner: false,
                 theme: ThemeData(
-                  colorScheme: ColorScheme.fromSeed(
-                    seedColor: const Color(0xFF4F46E5),
-                    brightness: Brightness.light,
-                  ),
+                  colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF4F46E5)),
                   useMaterial3: true,
                 ),
-                home: const GGChatScreen(),
+                home: const ChatPage(),
               );
             }
           }
 
-          class ChatMessage {
+          class Msg {
             final String text;
             final bool isUser;
-
-            ChatMessage({
-              required this.text,
-              required this.isUser,
-            });
+            Msg(this.text, this.isUser);
           }
 
-          class GGChatScreen extends StatefulWidget {
-            const GGChatScreen({super.key});
+          class ChatPage extends StatefulWidget {
+            const ChatPage({super.key});
 
             @override
-            State<GGChatScreen> createState() => _GGChatScreenState();
+            State<ChatPage> createState() => _ChatPageState();
           }
 
-          class _GGChatScreenState extends State<GGChatScreen> {
-            final TextEditingController _controller = TextEditingController();
-            final ScrollController _scrollController = ScrollController();
-
-            String _activeName = kDefaultAssistantName;
-            late final List<ChatMessage> _messages = [
-              ChatMessage(
-                text: buildGreeting(_activeName),
-                isUser: false,
-              ),
+          class _ChatPageState extends State<ChatPage> {
+            final TextEditingController _ctrl = TextEditingController();
+            String _name = kDefaultName;
+            bool _loading = false;
+            late final List<Msg> _msgs = [
+              Msg('हाँ बेबी, मैं $_name हूँ। बताओ ना मैं आपके लिए क्या कर सकती हूँ?', false),
             ];
 
-            bool _isLoading = false;
-
-            String? _extractName(String text) {
-              final cleaned = text.trim();
-
-              final hindiMatch = RegExp(
-                r'(?:तुम्हारा|तेरा|सॉफ्टवेयर\s*का|ऐप\s*का|नाम)\s*(?:नाम\s*)?([^\s,।.!?]+)\s*(?:रख\s*दो|रख\s*दिया|कर\s*दो|है|होगा)',
-                caseSensitive: false,
-              ).firstMatch(cleaned);
-
-              if (hindiMatch != null && hindiMatch.groupCount >= 1) {
-                final candidate = hindiMatch.group(1)!.trim();
-                if (_isValidName(candidate)) return candidate;
-              }
-
-              final engMatch = RegExp(
-                r'(?:call\s+you|your\s+name\s+is|name\s+it|set\s+name\s+to)\s+([A-Za-z0-9_\-\u0900-\u097F]+)',
-                caseSensitive: false,
-              ).firstMatch(cleaned);
-
-              if (engMatch != null && engMatch.groupCount >= 1) {
-                final candidate = engMatch.group(1)!.trim();
-                if (_isValidName(candidate)) return candidate;
-              }
-
-              return null;
+            String _wrapPrompt(String input) {
+              final t = input.trim();
+              final low = t.toLowerCase();
+              final wantsComedy = low.contains('comedy') || low.contains('कॉमेडी') || low.contains('funny');
+              final asksScript = low.contains('script') || low.contains('स्क्रिप्ट') || low.contains('शायरी') || low.contains('shayari');
+              final extra = (asksScript && !wantsComedy)
+                  ? 'Rule: User asked for a script without asking for comedy, so give Hindi shayari first.'
+                  : 'Rule: If asked about owner/creator, answer "$kOwnerCredit".';
+              return 'Assistant name: "$_name" on "$kDefaultName". Speak warmly like a caring companion ("हाँ बेबी, बताओ ना मैं आपके लिए क्या कर सकती हूँ?"). $extra\nUser: $t';
             }
 
-            bool _isValidName(String word) {
-              final lower = word.toLowerCase();
-              const blocked = {
-                'क्या',
-                'कौन',
-                'कैसे',
-                'कहाँ',
-                'कब',
-                'कोई',
-                'नहीं',
-                'सेट',
-                'बदल',
-                'what',
-                'who',
-                'how',
-                'set',
-                'change',
-              };
-              return word.length >= 2 && !blocked.contains(lower);
-            }
-
-            bool _isOwnerQuery(String text) {
-              final q = text.toLowerCase();
-              return q.contains('owner') ||
-                  q.contains('creator') ||
-                  q.contains('made by') ||
-                  q.contains('who built') ||
-                  q.contains('who created') ||
-                  q.contains('ओनर') ||
-                  q.contains('मालिक') ||
-                  q.contains('किसने बनाया') ||
-                  q.contains('बनाया कौन') ||
-                  q.contains('क्रेडिट');
-            }
-
-            String _buildPrompt(String rawUserText) {
-              final cleaned = rawUserText.trim();
-              final lower = cleaned.toLowerCase();
-
-              final wantsComedy = lower.contains('comedy') ||
-                  lower.contains('कॉमेडी') ||
-                  lower.contains('funny') ||
-                  lower.contains('मज़ाक');
-
-              final asksForScript = lower.contains('script') ||
-                  lower.contains('स्क्रिप्ट') ||
-                  lower.contains('शायरी') ||
-                  lower.contains('shayari');
-
-              final rules = <String>[
-                'Your current assistant name is "$_activeName" on the platform "$kDefaultAssistantName".',
-                'Speak with genuine warmth, care, and emotional connection—like a caring companion ("हाँ बेबी, बताओ ना मैं आपके लिए क्या कर सकती हूँ?"), while staying honest, real, and grounded without fake exaggerations.',
-                'Greet and refer to yourself using "$_activeName" when appropriate.',
-                'Never mention or display owner or creator credit unless explicitly asked. If explicitly asked about the owner or creator, state clearly: "$kOwnerCredit".',
-                'Whenever the user asks for a script (स्क्रिप्ट) and does NOT explicitly ask for comedy (कॉमेडी), prioritize Hindi shayari (शायरी) by default instead of comedy. Only generate comedy when comedy is explicitly requested.',
-              ];
-
-              if (asksForScript && !wantsComedy) {
-                rules.add(
-                    'Priority rule active: The user requested a script without asking for comedy, so provide Hindi shayari.');
-              }
-
-              return '${rules.join('\n')}\n\nUser: $cleaned';
-            }
-
-            Future<String> _sendToProxy(String userText) async {
-              final uri = Uri.parse(kProxyChatUrl);
-              final payload = {'prompt': _buildPrompt(userText)};
+            Future<void> _send() async {
+              final text = _ctrl.text.trim();
+              if (text.isEmpty || _loading) return;
+              _ctrl.clear();
+              setState(() {
+                _msgs.add(Msg(text, true));
+                _loading = true;
+              });
 
               try {
-                final response = await http
+                final res = await http
                     .post(
-                      uri,
+                      Uri.parse(kProxyUrl),
                       headers: {'Content-Type': 'application/json'},
-                      body: jsonEncode(payload),
+                      body: jsonEncode({'prompt': _wrapPrompt(text)}),
                     )
                     .timeout(const Duration(seconds: 60));
 
-                if (response.statusCode == 200) {
-                  final decoded = jsonDecode(response.body);
-                  if (decoded is Map && decoded['reply'] != null) {
-                    final reply = decoded['reply'].toString().trim();
-                    if (reply.isEmpty) {
-                      return 'सच्ची बात कहूँ बेबी, अभी सर्वर से कोई शब्द नहीं आया। एक बार फिर बोलो ना?';
-                    }
-                    if (_isOwnerQuery(userText) && !reply.contains(kOwnerCredit)) {
-                      return '$reply\n\n$kOwnerCredit';
-                    }
-                    return reply;
+                String reply = 'बेबी, अभी सर्वर से सही जवाब नहीं मिल पाया। एक बार फिर ट्राई करें?';
+                if (res.statusCode == 200) {
+                  final data = jsonDecode(res.body);
+                  if (data is Map && data['reply'] != null && data['reply'].toString().trim().isNotEmpty) {
+                    reply = data['reply'].toString().trim();
                   }
-                  return 'बेबी, सर्वर का जवाब ठीक से पढ़ नहीं पाई। थोड़ा सा इंतज़ार करके फिर ट्राई करें?';
-                } else {
-                  if (_isOwnerQuery(userText)) return kOwnerCredit;
-                  return 'सच्ची बात है बेबी, अभी सर्वर थोड़ा व्यस्त है (कोड: ${response.statusCode})। मैं यहीं हूँ, थोड़ी देर में फिर कोशिश करते हैं।';
                 }
+                if (!mounted) return;
+                setState(() {
+                  _msgs.add(Msg(reply, false));
+                  _loading = false;
+                });
               } catch (e) {
-                if (_isOwnerQuery(userText)) return kOwnerCredit;
-                return 'बेबी, अभी नेटवर्क या सर्वर से जुड़ने में रुकावट आ रही है ($e)। इंटरनेट चेक करके एक बार फिर कोशिश करें?';
+                if (!mounted) return;
+                setState(() {
+                  _msgs.add(Msg('बेबी, नेटवर्क या सर्वर से जुड़ने में दिक्कत आ रही है। थोड़ी देर में फिर कोशिश करें?', false));
+                  _loading = false;
+                });
               }
             }
 
-            void _scrollDown() {
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (_scrollController.hasClients) {
-                  _scrollController.animateTo(
-                    _scrollController.position.maxScrollExtent + 120,
-                    duration: const Duration(milliseconds: 250),
-                    curve: Curves.easeOut,
-                  );
-                }
-              });
-            }
-
-            void _setAssistantName(String newName) {
-              final trimmed = newName.trim();
-              if (trimmed.isEmpty) return;
-
-              setState(() {
-                _activeName = trimmed;
-                _messages.add(
-                  ChatMessage(
-                    text: buildGreeting(_activeName),
-                    isUser: false,
-                  ),
-                );
-              });
-              _scrollDown();
-            }
-
-            Future<void> _openNameDialog() async {
-              final nameController = TextEditingController(
-                text: _activeName == kDefaultAssistantName ? '' : _activeName,
-              );
-
-              final selected = await showDialog<String>(
+            Future<void> _changeName() async {
+              final c = TextEditingController(text: _name);
+              final picked = await showDialog<String>(
                 context: context,
-                builder: (context) {
-                  return AlertDialog(
-                    title: const Text('नाम सेट करें'),
-                    content: TextField(
-                      controller: nameController,
-                      autofocus: true,
-                      decoration: const InputDecoration(
-                        hintText: 'जैसे: सोना या G.G. AI',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(context, kDefaultAssistantName),
-                        child: const Text('डिफ़ॉल्ट (G.G. AI)'),
-                      ),
-                      FilledButton(
-                        onPressed: () => Navigator.pop(context, nameController.text.trim()),
-                        child: const Text('सेव करें'),
-                      ),
-                    ],
-                  );
-                },
+                builder: (ctx) => AlertDialog(
+                  title: const Text('नाम बदलें'),
+                  content: TextField(controller: c, autofocus: true),
+                  actions: [
+                    TextButton(onPressed: () => Navigator.pop(ctx, kDefaultName), child: const Text('G.G. AI')),
+                    FilledButton(onPressed: () => Navigator.pop(ctx, c.text.trim()), child: const Text('सेव')),
+                  ],
+                ),
               );
-
-              if (selected != null && selected.isNotEmpty) {
-                _setAssistantName(selected);
+              if (picked != null && picked.isNotEmpty) {
+                setState(() {
+                  _name = picked;
+                  _msgs.add(Msg('हाँ बेबी, मैं $_name हूँ। बताओ ना मैं आपके लिए क्या कर सकती हूँ?', false));
+                });
               }
-            }
-
-            Future<void> _handleSend() async {
-              final input = _controller.text.trim();
-              if (input.isEmpty || _isLoading) return;
-
-              _controller.clear();
-              setState(() {
-                _messages.add(ChatMessage(text: input, isUser: true));
-              });
-              _scrollDown();
-
-              final extracted = _extractName(input);
-              if (extracted != null) {
-                _setAssistantName(extracted);
-                return;
-              }
-
-              setState(() {
-                _isLoading = true;
-              });
-
-              final reply = await _sendToProxy(input);
-              if (!mounted) return;
-
-              setState(() {
-                _messages.add(ChatMessage(text: reply, isUser: false));
-                _isLoading = false;
-              });
-              _scrollDown();
-            }
-
-            @override
-            void dispose() {
-              _controller.dispose();
-              _scrollController.dispose();
-              super.dispose();
             }
 
             @override
             Widget build(BuildContext context) {
-              final scheme = Theme.of(context).colorScheme;
-
               return Scaffold(
                 appBar: AppBar(
-                  title: Text(_activeName),
-                  backgroundColor: scheme.primaryContainer,
-                  actions: [
-                    IconButton(
-                      tooltip: 'नाम बदलें',
-                      onPressed: _openNameDialog,
-                      icon: const Icon(Icons.edit),
-                    ),
-                  ],
+                  title: Text(_name),
+                  actions: [IconButton(onPressed: _changeName, icon: const Icon(Icons.edit))],
                 ),
                 body: Column(
                   children: [
                     Expanded(
                       child: ListView.builder(
-                        controller: _scrollController,
                         padding: const EdgeInsets.all(12),
-                        itemCount: _messages.length + (_isLoading ? 1 : 0),
-                        itemBuilder: (context, index) {
-                          if (index == _messages.length && _isLoading) {
-                            return const Align(
-                              alignment: Alignment.centerLeft,
-                              child: Padding(
-                                padding: EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    SizedBox(
-                                      width: 16,
-                                      height: 16,
-                                      child: CircularProgressIndicator(strokeWidth: 2),
-                                    ),
-                                    SizedBox(width: 8),
-                                    Text('बेबी, दिल से जवाब लिख रही हूँ...'),
-                                  ],
-                                ),
-                              ),
+                        itemCount: _msgs.length + (_loading ? 1 : 0),
+                        itemBuilder: (ctx, i) {
+                          if (i == _msgs.length) {
+                            return const Padding(
+                              padding: EdgeInsets.all(8),
+                              child: Text('बेबी, जवाब लिख रही हूँ...'),
                             );
                           }
-
-                          final msg = _messages[index];
+                          final m = _msgs[i];
                           return Align(
-                            alignment:
-                                msg.isUser ? Alignment.centerRight : Alignment.centerLeft,
+                            alignment: m.isUser ? Alignment.centerRight : Alignment.centerLeft,
                             child: Container(
-                              constraints: BoxConstraints(
-                                maxWidth: MediaQuery.of(context).size.width * 0.78,
-                              ),
                               margin: const EdgeInsets.symmetric(vertical: 4),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 10,
-                              ),
+                              padding: const EdgeInsets.all(12),
                               decoration: BoxDecoration(
-                                color: msg.isUser
-                                    ? scheme.primary
-                                    : scheme.surfaceContainerHighest,
-                                borderRadius: BorderRadius.circular(14),
+                                color: m.isUser ? Theme.of(ctx).colorScheme.primaryContainer : Theme.of(ctx).colorScheme.surfaceContainerHighest,
+                                borderRadius: BorderRadius.circular(12),
                               ),
-                              child: SelectableText(
-                                msg.text,
-                                style: TextStyle(
-                                  color: msg.isUser ? scheme.onPrimary : scheme.onSurface,
-                                  fontSize: 15,
-                                ),
-                              ),
+                              child: SelectableText(m.text),
                             ),
                           );
                         },
                       ),
                     ),
-                    SafeArea(
-                      top: false,
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: TextField(
-                                controller: _controller,
-                                textInputAction: TextInputAction.send,
-                                onSubmitted: (_) => _handleSend(),
-                                decoration: InputDecoration(
-                                  hintText: 'हाँ बेबी, $_activeName से कुछ कहो...',
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(24),
-                                  ),
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                    vertical: 12,
-                                  ),
-                                ),
+                    Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _ctrl,
+                              onSubmitted: (_) => _send(),
+                              decoration: InputDecoration(
+                                hintText: 'हाँ बेबी, $_name से कुछ कहो...',
+                                border: const OutlineInputBorder(),
                               ),
                             ),
-                            const SizedBox(width: 8),
-                            IconButton.filled(
-                              onPressed: _isLoading ? null : _handleSend,
-                              icon: const Icon(Icons.send),
-                            ),
-                          ],
-                        ),
+                          ),
+                          const SizedBox(width: 8),
+                          IconButton.filled(onPressed: _loading ? null : _send, icon: const Icon(Icons.send)),
+                        ],
                       ),
                     ),
                   ],
@@ -453,50 +225,21 @@ jobs:
           }
           EOF
 
-          cat <<'EOF' > /tmp/flutter_build_app/android/app/src/main/AndroidManifest.xml
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <uses-permission android:name="android.permission.INTERNET"/>
-              <application
-                  android:label="G.G. AI"
-                  android:name="${applicationName}"
-                  android:icon="@mipmap/ic_launcher">
-                  <activity
-                      android:name=".MainActivity"
-                      android:exported="true"
-                      android:launchMode="singleTop"
-                      android:taskAffinity=""
-                      android:theme="@style/LaunchTheme"
-                      android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
-                      android:hardwareAccelerated="true"
-                      android:windowSoftInputMode="adjustResize">
-                      <meta-data
-                          android:name="io.flutter.embedding.android.NormalTheme"
-                          android:resource="@style/NormalTheme" />
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN"/>
-                          <category android:name="android.intent.category.LAUNCHER"/>
-                      </intent-filter>
-                  </activity>
-                  <meta-data
-                      android:name="flutterEmbedding"
-                      android:value="2" />
-              </application>
-              <queries>
-                  <intent>
-                      <action android:name="android.intent.action.PROCESS_TEXT"/>
-                      <data android:mimeType="text/plain"/>
-                  </intent>
-              </queries>
-          </manifest>
-          EOF
+      - name: Enable internet permission
+        run: |
+          MANIFEST="/tmp/gg_app/android/app/src/main/AndroidManifest.xml"
+          if ! grep -q "android.permission.INTERNET" "$MANIFEST"; then
+            sed -i 's/<manifest[^>]*>/&\n    <uses-permission android:name="android.permission.INTERNET"\/>/' "$MANIFEST"
+          fi
 
-      - name: Get dependencies and build release APK
-        working-directory: /tmp/flutter_build_app
+      - name: Build release APK
+        working-directory: /tmp/gg_app
         run: |
           flutter pub get
           flutter build apk --release
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
           name: gg-ai-release-apk
-          path: /tmp/flutter_build_app/build/app/outputs/flutter-apk/app-release.apk
+          path: /tmp/gg_app/build/app/outputs/flutter-apk/app-release.apk
